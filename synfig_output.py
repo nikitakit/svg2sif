@@ -1,66 +1,83 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
+# coding=utf-8
+#
+# Copyright (C) 2011 Nikita Kitaev
+#
+# This program is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation; either version 2 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program; if not, write to the Free Software
+# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA
+#
 """
-synfig_output.py
 An Inkscape extension for exporting Synfig files (.sif)
-
-Copyright (C) 2011 Nikita Kitaev
-
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or
-(at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA
 """
-import sys
+
 import math
 import uuid
 from copy import deepcopy
+from lxml import etree
 
 import inkex
-from inkex import NSS, addNS, etree, errormsg
-import simplepath, simplestyle, simpletransform
-import cubicsuperpath
+from inkex import (
+    Group,
+    Layer,
+    Anchor,
+    Switch,
+    PathElement,
+    Metadata,
+    NamedView,
+    Gradient,
+    SvgDocumentElement,
+    Path,
+    Transform,
+    OutputExtension,
+)
 
-from synfig_prepare import SynfigPrep, MalformedSVGError, get_dimension
 import synfig_fileformat as sif
+from synfig_prepare import *
 
-###### Utility Classes ####################################
+
+# ##### Utility Classes ####################################
 class UnsupportedException(Exception):
     """When part of an element is not supported, this exception is raised to invalidate the whole element"""
+
     pass
+
 
 class SynfigDocument(object):
     """A synfig document, with commands for adding layers and layer parameters"""
+
     def __init__(self, width=1024, height=768, name="Synfig Animation 1"):
         self.root_canvas = etree.fromstring(
             """
-<canvas
-    version="0.5"
-    width="%f"
-    height="%f"
-    xres="2834.645752"
-    yres="2834.645752"
-    view-box="0 0 0 0"
-    >
-  <name>%s</name>
-</canvas>
-"""                % (width, height, name)
-            )
+    <canvas
+        version="1.1"
+        width="{:f}"
+        height="{:f}"
+        xres="2834.645752"
+        yres="2834.645752"
+        view-box="0 0 0 0"
+        >
+      <name>{}</name>
+    </canvas>
+    """.format(width, height, name)
+        )
 
         self._update_viewbox()
 
         self.gradients = {}
         self.filters = {}
 
-    ### Properties
+    # ## Properties
 
     def get_root_canvas(self):
         return self.root_canvas
@@ -70,12 +87,12 @@ class SynfigDocument(object):
 
     def _update_viewbox(self):
         """Update the viewbox to match document width and height"""
-        attr_viewbox = "%f %f %f %f" % (
-             -self.width/2.0/sif.kux,
-              self.height/2.0/sif.kux,
-              self.width/2.0/sif.kux,
-             -self.height/2.0/sif.kux
-             )
+        attr_viewbox = "{:f} {:f} {:f} {:f}".format(
+            -self.width / 2.0 / sif.kux,
+            self.height / 2.0 / sif.kux,
+            self.width / 2.0 / sif.kux,
+            -self.height / 2.0 / sif.kux,
+        )
         self.root_canvas.set("view-box", attr_viewbox)
 
     def get_width(self):
@@ -103,29 +120,29 @@ class SynfigDocument(object):
     height = property(get_height, set_height)
     name = property(get_name, set_name)
 
-    ### Public utility functions
+    # ## Public utility functions
 
     def new_guid(self):
         """Generate a new GUID"""
         return uuid.uuid4().hex
 
-    ### Coordinate system conversions
+    # ## Coordinate system conversions
 
     def distance_svg2sif(self, distance):
         """Convert distance from SVG to Synfig units"""
-        return distance/sif.kux
+        return distance / sif.kux
 
     def distance_sif2svg(self, distance):
         """Convert distance from Synfig to SVG units"""
-        return distance*sif.kux
+        return distance * sif.kux
 
     def coor_svg2sif(self, vector):
         """Convert SVG coordinate [x, y] to Synfig units"""
         x = vector[0]
         y = self.height - vector[1]
 
-        x -= self.width/2.0
-        y -= self.height/2.0
+        x -= self.width / 2.0
+        y -= self.height / 2.0
         x /= sif.kux
         y /= sif.kux
 
@@ -133,12 +150,14 @@ class SynfigDocument(object):
 
     def coor_sif2svg(self, vector):
         """Convert Synfig coordinate [x, y] to SVG units"""
-        x = vector[0] * sif.kux + self.width/2.0
-        y = vector[1] * sif.kux + self.height/2.0
+        x = vector[0] * sif.kux + self.width / 2.0
+        y = vector[1] * sif.kux + self.height / 2.0
 
         y = self.height - y
 
-        assert self.coor_svg2sif([x, y]) == vector, "sif to svg coordinate conversion error"
+        assert self.coor_svg2sif([x, y]) == vector, (
+            "sif to svg coordinate conversion error"
+        )
 
         return [x, y]
 
@@ -184,8 +203,8 @@ class SynfigDocument(object):
         """Convert a BLine from Synfig to SVG coordinate units"""
         self.list_coor_sif2svg(b["points"])
 
-    ### XML Builders -- private
-    ###  used to create XML elements in the Synfig document
+    # ## XML Builders -- private
+    # ##  used to create XML elements in the Synfig document
 
     def build_layer(self, layer_type, desc, canvas=None, active=True, version="auto"):
         """Build an empty layer"""
@@ -211,28 +230,27 @@ class SynfigDocument(object):
 
         return layer
 
-
     def _calc_radius(self, p1x, p1y, p2x, p2y):
         """Calculate radius of a tangent given two points"""
         # Synfig tangents are scaled by a factor of 3
-        return sif.tangent_scale * math.sqrt( (p2x-p1x)**2 + (p2y-p1y)**2 )
+        return sif.tangent_scale * math.sqrt((p2x - p1x) ** 2 + (p2y - p1y) ** 2)
 
     def _calc_angle(self, p1x, p1y, p2x, p2y):
         """Calculate angle (in radians) of a tangent given two points"""
-        dx = p2x-p1x
-        dy = p2y-p1y
+        dx = p2x - p1x
+        dy = p2y - p1y
         if dx > 0 and dy > 0:
-            ag = math.pi + math.atan(dy/dx)
-        elif dx > 0 and dy < 0:
-            ag = math.pi + math.atan(dy/dx)
+            ag = math.pi + math.atan(dy / dx)
+        elif dx > 0 > dy:
+            ag = math.pi + math.atan(dy / dx)
         elif dx < 0 and dy < 0:
-            ag = math.atan(dy/dx)
-        elif dx < 0 and dy > 0:
-            ag = 2*math.pi + math.atan(dy/dx)
+            ag = math.atan(dy / dx)
+        elif dx < 0 < dy:
+            ag = 2 * math.pi + math.atan(dy / dx)
         elif dx == 0 and dy > 0:
-            ag = -1*math.pi/2
+            ag = -1 * math.pi / 2
         elif dx == 0 and dy < 0:
-            ag = math.pi/2
+            ag = math.pi / 2
         elif dx == 0 and dy == 0:
             ag = 0
         elif dx < 0 and dy == 0:
@@ -240,7 +258,7 @@ class SynfigDocument(object):
         elif dx > 0 and dy == 0:
             ag = math.pi
 
-        return (ag*180)/math.pi
+        return (ag * 180) / math.pi
 
     def build_param(self, layer, name, value, param_type="auto", guid=None):
         """Add a parameter node to a layer"""
@@ -250,7 +268,7 @@ class SynfigDocument(object):
             param = etree.SubElement(layer, "param")
         param.set("name", name)
 
-        #Automatically detect param_type
+        # Automatically detect param_type
         if param_type == "auto":
             if layer is not None:
                 layer_type = layer.get("type")
@@ -307,9 +325,9 @@ class SynfigDocument(object):
         elif param_type == "time":
             el = etree.SubElement(param, "time")
             if type(value) == int:
-                el.set("value", "%ds" % value)
+                el.set("value", "{:d}s".format(value))
             elif type(value) == float:
-                el.set("value", "%fs" % value)
+                el.set("value", "{:f}s".format(value))
             elif type(value) == str:
                 el.set("value", value)
         elif param_type == "bline":
@@ -317,7 +335,7 @@ class SynfigDocument(object):
             el.set("type", "bline_point")
 
             # value is a bline (dictionary type), see path_to_bline_list
-            if value["loop"] == True:
+            if value["loop"]:
                 el.set("loop", "true")
             else:
                 el.set("loop", "false")
@@ -336,7 +354,7 @@ class SynfigDocument(object):
                 tg1_angle = self._calc_angle(x, y, tg1x, tg1y)
 
                 tg2_radius = self._calc_radius(x, y, tg2x, tg2y)
-                tg2_angle = self._calc_angle(x, y, tg2x, tg2y)-180.0
+                tg2_angle = self._calc_angle(x, y, tg2x, tg2y) - 180.0
 
                 if vertex[3]:
                     split = "true"
@@ -346,6 +364,14 @@ class SynfigDocument(object):
                 entry = etree.SubElement(el, "entry")
                 composite = etree.SubElement(entry, "composite")
                 composite.set("type", "bline_point")
+
+                split_radius = etree.SubElement(composite, "split_radius")
+                bool_tag_split_radius = etree.SubElement(split_radius, "bool")
+                bool_tag_split_radius.set("value", "true")
+
+                split_angle = etree.SubElement(composite, "split_angle")
+                bool_tag_split_angle = etree.SubElement(split_angle, "bool")
+                bool_tag_split_angle.set("value", "true")
 
                 point = etree.SubElement(composite, "point")
                 vector = etree.SubElement(point, "vector")
@@ -393,7 +419,7 @@ class SynfigDocument(object):
                 for layer in value:
                     el.append(layer)
         else:
-            raise AssertionError, "Unsupported param type %s" % (param_type)
+            raise AssertionError("Unsupported param type {}".format(param_type))
 
         if guid:
             el.set("guid", guid)
@@ -402,10 +428,19 @@ class SynfigDocument(object):
 
         return param
 
-    ### Public layer API
-    ###  Should be used by outside functions to create layers and set layer parameters
+    # ## Public layer API
+    # ##  Should be used by outside functions to create layers and set layer parameters
 
-    def create_layer(self, layer_type, desc, params={}, guids={}, canvas=None, active=True, version="auto"):
+    def create_layer(
+        self,
+        layer_type,
+        desc,
+        params={},
+        guids={},
+        canvas=None,
+        active=True,
+        version="auto",
+    ):
         """Create a new layer
 
         Keyword arguments:
@@ -431,11 +466,15 @@ class SynfigDocument(object):
                 param_guid = None
 
             if param_value is not None:
-                self.build_param(layer, param_name, param_value, param_type, guid=param_guid)
+                self.build_param(
+                    layer, param_name, param_value, param_type, guid=param_guid
+                )
 
         return layer
 
-    def set_param(self, layer, name, value, param_type="auto", guid=None, modify_linked=False):
+    def set_param(
+        self, layer, name, value, param_type="auto", guid=None, modify_linked=False
+    ):
         """Set a layer parameter
 
         Keyword arguments:
@@ -446,7 +485,7 @@ class SynfigDocument(object):
         guid -- guid of the parameter value
         """
         if modify_linked:
-            raise AssertionError, "Modifying linked parameters is not supported"
+            raise AssertionError("Modifying linked parameters is not supported")
 
         layer_type = layer.get("type")
         assert layer_type, "Layer does not have a type"
@@ -463,7 +502,7 @@ class SynfigDocument(object):
         if len(existing) == 0:
             self.build_param(layer, name, value, param_type, guid)
         elif len(existing) > 1:
-            raise AssertionError, "Found multiple parameters with the same name"
+            raise AssertionError("Found multiple parameters with the same name")
         else:
             new_param = self.build_param(None, name, value, param_type, guid)
             layer.replace(existing[0], new_param)
@@ -478,9 +517,17 @@ class SynfigDocument(object):
         """
         for param_name in params.keys():
             if param_name in guids.keys():
-                self.set_param(layer, param_name, params[param_name], guid=guids[param_name], modify_linked=modify_linked)
+                self.set_param(
+                    layer,
+                    param_name,
+                    params[param_name],
+                    guid=guids[param_name],
+                    modify_linked=modify_linked,
+                )
             else:
-                self.set_param(layer, param_name, params[param_name], modify_linked=modify_linked)
+                self.set_param(
+                    layer, param_name, params[param_name], modify_linked=modify_linked
+                )
 
     def get_param(self, layer, name, param_type="auto"):
         """Get the value of a layer parameter
@@ -505,9 +552,11 @@ class SynfigDocument(object):
                 elif param_type == "integer":
                     return int(param[0].get("integer", "0"))
                 else:
-                    raise Exception, "Getting this type of parameter not yet implemented"
+                    raise Exception(
+                        "Getting this type of parameter not yet implemented"
+                    )
 
-    ### Global defs, and related
+    # ## Global defs, and related
 
     # SVG Filters
     def add_filter(self, filter_id, f):
@@ -515,41 +564,60 @@ class SynfigDocument(object):
         self.filters[filter_id] = f
 
     # SVG Gradients
-    def add_linear_gradient(self, gradient_id, p1, p2, mtx=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], stops=[], link="", spread_method="pad"):
+    def add_linear_gradient(
+        self,
+        gradient_id,
+        p1,
+        p2,
+        mtx=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        stops=[],
+        link="",
+        spread_method="pad",
+    ):
         """Register a linear gradient definition"""
         gradient = {
-            "type"      : "linear",
-            "p1"        : p1,
-            "p2"        : p2,
-            "mtx"       : mtx,
-            "spreadMethod": spread_method
-            }
-        if stops != []:
+            "type": "linear",
+            "p1": p1,
+            "p2": p2,
+            "mtx": mtx,
+            "spreadMethod": spread_method,
+        }
+        if stops:
             gradient["stops"] = stops
             gradient["stops_guid"] = self.new_guid()
         elif link != "":
             gradient["link"] = link
         else:
-            raise MalformedSVGError, "Gradient has neither stops nor link"
+            raise MalformedSVGError("Gradient has neither stops nor link")
         self.gradients[gradient_id] = gradient
 
-    def add_radial_gradient(self, gradient_id, center, radius, focus, mtx=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], stops=[], link="", spread_method="pad"):
+    def add_radial_gradient(
+        self,
+        gradient_id,
+        center,
+        radius,
+        focus,
+        mtx=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        stops=[],
+        link="",
+        spread_method="pad",
+    ):
         """Register a radial gradient definition"""
         gradient = {
-            "type"      : "radial",
-            "center"    : center,
-            "radius"    : radius,
-            "focus"     : focus,
-            "mtx"       : mtx,
-            "spreadMethod": spread_method
-            }
-        if stops != []:
+            "type": "radial",
+            "center": center,
+            "radius": radius,
+            "focus": focus,
+            "mtx": mtx,
+            "spreadMethod": spread_method,
+        }
+        if stops:
             gradient["stops"] = stops
             gradient["stops_guid"] = self.new_guid()
         elif link != "":
             gradient["link"] = link
         else:
-            raise MalformedSVGError, "Gradient has neither stops nor link"
+            raise MalformedSVGError("Gradient has neither stops nor link")
         self.gradients[gradient_id] = gradient
 
     def get_gradient(self, gradient_id):
@@ -586,7 +654,6 @@ class SynfigDocument(object):
         1.0         : color at end
         }
         """
-
         if gradient_id not in self.gradients.keys():
             return None
 
@@ -598,7 +665,7 @@ class SynfigDocument(object):
 
         # If the gradient does have a link, find the color stops recursively
         if gradient["link"] not in self.gradients.keys():
-            raise MalformedSVGError, "Linked gradient ID not found"
+            raise MalformedSVGError("Linked gradient ID not found")
 
         linked_gradient = self.get_gradient(gradient["link"])
         gradient["stops"] = linked_gradient["stops"]
@@ -631,18 +698,20 @@ class SynfigDocument(object):
             for pos in g["stops"]:
                 val = g["stops"][pos]
                 if pos == 1.0:
-                    new_stops[pos/2.0] = val
+                    new_stops[pos / 2.0] = val
                 else:
-                    new_stops[pos/2.0] = val
-                    new_stops[1 - pos/2.0] = val
+                    new_stops[pos / 2.0] = val
+                    new_stops[1 - pos / 2.0] = val
             g["stops"] = new_stops
 
             # double the gradient size
             if g["type"] == "linear":
-                g["p2"] = [ g["p1"][0]+2.0*(g["p2"][0]-g["p1"][0]),
-                            g["p1"][1]+2.0*(g["p2"][1]-g["p1"][1]) ]
+                g["p2"] = [
+                    g["p1"][0] + 2.0 * (g["p2"][0] - g["p1"][0]),
+                    g["p1"][1] + 2.0 * (g["p2"][1] - g["p1"][1]),
+                ]
             if g["type"] == "radial":
-                g["radius"]= 2.0*g["radius"]
+                g["radius"] *= 2.0
 
         # Rename "stops" to "gradient"
         g["gradient"] = g["stops"]
@@ -657,18 +726,20 @@ class SynfigDocument(object):
             g["radius"] = self.distance_svg2sif(g["radius"])
 
         # Delete extra attribs
-        removed_attribs = ["type",
-                           "stops",
-                           "stops_guid",
-                           "mtx",
-                           "focus",
-                           "spreadMethod"]
+        removed_attribs = [
+            "type",
+            "stops",
+            "stops_guid",
+            "mtx",
+            "focus",
+            "spreadMethod",
+        ]
         for x in removed_attribs:
             if x in g.keys():
                 del g[x]
         return g
 
-    ### Public operations API
+    # ## Public operations API
     # Operations act on a series of layers, and (optionally) on a series of named parameters
     # The "is_end" attribute should be set to true when the layers are at the end of a canvas
     # (i.e. when adding transform layers on top of them does not require encapsulation)
@@ -684,10 +755,11 @@ class SynfigDocument(object):
 
         Returns: list of layers
         """
-        blur = self.create_layer("blur", name, params={
-                "blend_method" : sif.blend_methods["straight"],
-                "size" : [x, y]
-                })
+        blur = self.create_layer(
+            "blur",
+            name,
+            params={"blend_method": sif.blend_methods["straight"], "size": [x, y]},
+        )
 
         if is_end:
             return layers + [blur]
@@ -706,13 +778,15 @@ class SynfigDocument(object):
 
         Returns: list of layers
         """
-        if layers == []:
+        if not layers:
             return layers
         if overlay is None:
             return layers
 
         overlay_enc = self.op_encapsulate([overlay])
-        self.set_param(overlay_enc[0], "blend_method", sif.blend_methods["straight onto"])
+        self.set_param(
+            overlay_enc[0], "blend_method", sif.blend_methods["straight onto"]
+        )
         ret = layers + overlay_enc
 
         if is_end:
@@ -731,10 +805,10 @@ class SynfigDocument(object):
         Returns: list of one layer
         """
 
-        if layers == []:
+        if not layers:
             return layers
 
-        layer = self.create_layer("PasteCanvas", name, params={"canvas":layers})
+        layer = self.create_layer("PasteCanvas", name, params={"canvas": layers})
         return [layer]
 
     def op_fade(self, layers, opacity, is_end=False):
@@ -756,10 +830,9 @@ class SynfigDocument(object):
         # Otherwise, set their amount
         for layer in layers:
             amount = self.get_param(layer, "amount")
-            self.set_param(layer, "amount", amount*opacity)
+            self.set_param(layer, "amount", amount * opacity)
 
         return layers
-
 
     def op_filter(self, layers, filter_id, is_end=False):
         """Apply a filter to the given layers
@@ -772,7 +845,7 @@ class SynfigDocument(object):
         Returns: list of layers
         """
         if filter_id not in self.filters.keys():
-            raise MalformedSVGError, "Filter %s not found" % filter_id
+            raise MalformedSVGError("Filter {} not found".format(filter_id))
 
         try:
             ret = self.filters[filter_id](self, layers, is_end)
@@ -794,7 +867,7 @@ class SynfigDocument(object):
 
         Returns: list of layers
         """
-        if layers == []:
+        if not layers:
             return layers
         if blend_method == "composite":
             return layers
@@ -820,7 +893,7 @@ class SynfigDocument(object):
 
         Returns: list of layers
         """
-        if layers == []:
+        if not layers:
             return layers
         if mtx is None or mtx == [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]:
             return layers
@@ -833,28 +906,34 @@ class SynfigDocument(object):
         dest_br = [200, 200]
         dest_bl = [100, 200]
 
-        simpletransform.applyTransformToPoint(mtx, dest_tl)
-        simpletransform.applyTransformToPoint(mtx, dest_tr)
-        simpletransform.applyTransformToPoint(mtx, dest_br)
-        simpletransform.applyTransformToPoint(mtx, dest_bl)
+        dest_tl = Transform(mtx).apply_to_point(dest_tl)
+        dest_tr = Transform(mtx).apply_to_point(dest_tr)
+        dest_br = Transform(mtx).apply_to_point(dest_br)
+        dest_bl = Transform(mtx).apply_to_point(dest_bl)
 
-        warp = self.create_layer("warp", name, params={
-            "src_tl": self.coor_svg2sif(src_tl),
-            "src_br": self.coor_svg2sif(src_br),
-            "dest_tl": self.coor_svg2sif(dest_tl),
-            "dest_tr": self.coor_svg2sif(dest_tr),
-            "dest_br": self.coor_svg2sif(dest_br),
-            "dest_bl": self.coor_svg2sif(dest_bl)
-            } )
+        warp = self.create_layer(
+            "warp",
+            name,
+            params={
+                "src_tl": self.coor_svg2sif(src_tl),
+                "src_br": self.coor_svg2sif(src_br),
+                "dest_tl": self.coor_svg2sif(dest_tl),
+                "dest_tr": self.coor_svg2sif(dest_tr),
+                "dest_br": self.coor_svg2sif(dest_br),
+                "dest_bl": self.coor_svg2sif(dest_bl),
+            },
+        )
 
         if is_end:
             return layers + [warp]
         else:
             return self.op_encapsulate(layers + [warp])
 
-###### Utility Functions ##################################
 
-### Path related
+# ##### Utility Functions ##################################
+
+# ## Path related
+
 
 def path_to_bline_list(path_d, nodetypes=None, mtx=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]):
     """
@@ -878,7 +957,7 @@ def path_to_bline_list(path_d, nodetypes=None, mtx=[[1.0, 0.0, 0.0], [0.0, 1.0, 
         return []
 
     # Parse the path
-    path = simplepath.parsePath(path_d)
+    path = Path(path_d).to_arrays()
 
     # Append (more than) enough c's to the nodetypes
     if nodetypes is None:
@@ -904,54 +983,72 @@ def path_to_bline_list(path_d, nodetypes=None, mtx=[[1.0, 0.0, 0.0], [0.0, 1.0, 
     last = []
     lastctrl = []
     lastsplit = True
+
     for s in path:
         cmd, params = s
         if cmd != "M" and bline_list == []:
-            raise MalformedSVGError, "Bad path data: path doesn't start with moveto, %s, %s" % (s, path)
+            raise MalformedSVGError(
+                "Bad path data: path doesn't start with moveto, {}, {}".format(s, path)
+            )
         elif cmd == "M":
             # Add previous point to subpath
             if last:
-                bline_list[-1]["points"].append([lastctrl[:], last[:], last[:], lastsplit])
+                bline_list[-1]["points"].append(
+                    [lastctrl[:], last[:], last[:], lastsplit]
+                )
             # Start a new subpath
-            bline_list.append({"nodetypes":"", "loop":False, "points":[]})
+            bline_list.append({"nodetypes": "", "loop": False, "points": []})
             # Save coordinates of this point
-            subpathstart =  params[:]
+            subpathstart = params[:]
             last = params[:]
             lastctrl = params[:]
             lastsplit = False if nt[0] == "z" else True
             nt = nt[1:]
-        elif cmd == 'L':
+        elif cmd in "LHV":
             bline_list[-1]["points"].append([lastctrl[:], last[:], last[:], lastsplit])
-            last = params[:]
-            lastctrl = params[:]
+            if cmd == "H":
+                last = [params[0], last[1]]
+                lastctrl = [params[0], last[1]]
+            elif cmd == "V":
+                last = [last[0], params[0]]
+                lastctrl = [last[0], params[0]]
+            else:
+                last = params[:]
+                lastctrl = params[:]
             lastsplit = False if nt[0] == "z" else True
             nt = nt[1:]
-        elif cmd == 'C':
-            bline_list[-1]["points"].append([lastctrl[:], last[:], params[:2], lastsplit])
+        elif cmd == "C":
+            bline_list[-1]["points"].append(
+                [lastctrl[:], last[:], params[:2], lastsplit]
+            )
             last = params[-2:]
             lastctrl = params[2:4]
             lastsplit = False if nt[0] == "z" else True
             nt = nt[1:]
-        elif cmd == 'Q':
+        elif cmd == "Q":
             q0 = last[:]
             q1 = params[0:2]
             q2 = params[2:4]
-            x0 =     q0[0]
-            x1 = 1./3*q0[0]+2./3*q1[0]
-            x2 =           2./3*q1[0]+1./3*q2[0]
-            x3 =                           q2[0]
-            y0 =     q0[1]
-            y1 = 1./3*q0[1]+2./3*q1[1]
-            y2 =           2./3*q1[1]+1./3*q2[1]
-            y3 =                           q2[1]
-            bline_list[-1]["points"].append([lastctrl[:], [x0, y0], [x1, y1], lastsplit])
+            x0 = q0[0]
+            x1 = 1.0 / 3 * q0[0] + 2.0 / 3 * q1[0]
+            x2 = 2.0 / 3 * q1[0] + 1.0 / 3 * q2[0]
+            x3 = q2[0]
+            y0 = q0[1]
+            y1 = 1.0 / 3 * q0[1] + 2.0 / 3 * q1[1]
+            y2 = 2.0 / 3 * q1[1] + 1.0 / 3 * q2[1]
+            y3 = q2[1]
+            bline_list[-1]["points"].append(
+                [lastctrl[:], [x0, y0], [x1, y1], lastsplit]
+            )
             last = [x3, y3]
             lastctrl = [x2, y2]
             lastsplit = False if nt[0] == "z" else True
             nt = nt[1:]
-        elif cmd == 'A':
-            arcp = cubicsuperpath.ArcToPath(last[:], params[:])
-            arcp[ 0][0] = lastctrl[:]
+        elif cmd == "A":
+            from inkex.paths import arc_to_path
+
+            arcp = arc_to_path(last[:], params[:])
+            arcp[0][0] = lastctrl[:]
             last = arcp[-1][1]
             lastctrl = arcp[-1][0]
             lastsplit = False if nt[0] == "z" else True
@@ -970,7 +1067,9 @@ def path_to_bline_list(path_d, nodetypes=None, mtx=[[1.0, 0.0, 0.0], [0.0, 1.0, 
                 bline_list[-1]["points"][0][0] = lastctrl[:]
             else:
                 # Otherwise draw a line to the starting point
-                bline_list[-1]["points"].append([lastctrl[:], last[:], last[:], lastsplit])
+                bline_list[-1]["points"].append(
+                    [lastctrl[:], last[:], last[:], lastsplit]
+                )
 
             # Clear the variables (no more points need to be added)
             last = []
@@ -979,8 +1078,6 @@ def path_to_bline_list(path_d, nodetypes=None, mtx=[[1.0, 0.0, 0.0], [0.0, 1.0, 
 
             # Loop the subpath
             bline_list[-1]["loop"] = True
-
-
     # Append final superpoint, if needed
     if last:
         bline_list[-1]["points"].append([lastctrl[:], last[:], last[:], lastsplit])
@@ -989,47 +1086,46 @@ def path_to_bline_list(path_d, nodetypes=None, mtx=[[1.0, 0.0, 0.0], [0.0, 1.0, 
     if mtx != [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]:
         for bline in bline_list:
             for vertex in bline["points"]:
-                for pt in vertex:
-                    if type(pt) != bool:
-                        simpletransform.applyTransformToPoint(mtx, pt)
+                for point in vertex:
+                    if not isinstance(point, bool):
+                        pnt = Transform(mtx).apply_to_point(point)
+                        point[0], point[1] = pnt[0], pnt[1]
 
     return bline_list
 
-### Style related
 
-def extract_style(node, style_attrib="style"):
-    #return simplestyle.parseStyle(node.get("style"))
+# ## Style related
 
-    # Work around a simplestyle bug in older verions of Inkscape
-    # that leaves spaces at the beginning and end of values
-    s = node.get(style_attrib)
-    if s is None:
-        return {}
-    else:
-        return dict([[x.strip() for x in i.split(":")] for i in s.split(";") if len(i)])
 
 def extract_color(style, color_attrib, *opacity_attribs):
     if color_attrib in style.keys():
         if style[color_attrib] == "none":
             return [1, 1, 1, 0]
-        c = simplestyle.parseColor(style[color_attrib])
+        c = style(color_attrib).to_rgb()
     else:
         c = (0, 0, 0)
 
     # Convert color scales and adjust gamma
-    color = [pow(c[0]/255.0, sif.gamma), pow(c[1]/255.0, sif.gamma), pow(c[2]/255.0, sif.gamma), 1.0]
+    color = [
+        pow(c[0] / 255.0, sif.gamma),
+        pow(c[1] / 255.0, sif.gamma),
+        pow(c[2] / 255.0, sif.gamma),
+        1.0,
+    ]
 
     for opacity in opacity_attribs:
         if opacity in style.keys():
-            color[3] = color[3] * float(style[opacity])
+            color[3] *= float(style[opacity])
     return color
+
 
 def extract_opacity(style, *opacity_attribs):
     ret = 1.0
     for opacity in opacity_attribs:
         if opacity in style.keys():
-            ret = ret * float(style[opacity])
+            ret *= float(style[opacity])
     return ret
+
 
 def extract_width(style, width_attrib, mtx):
     if width_attrib in style.keys():
@@ -1037,78 +1133,91 @@ def extract_width(style, width_attrib, mtx):
     else:
         width = 1
 
-    area_scale_factor = mtx[0][0]*mtx[1][1] - mtx[0][1]*mtx[1][0]
+    area_scale_factor = mtx[0][0] * mtx[1][1] - mtx[0][1] * mtx[1][0]
     linear_scale_factor = math.sqrt(abs(area_scale_factor))
 
-    return width*linear_scale_factor/sif.kux
+    return width * linear_scale_factor / sif.kux
 
 
-###### Main Class #########################################
-class SynfigExport(SynfigPrep):
-    def __init__(self):
-        SynfigPrep.__init__(self)
+# ##### Main Class #########################################
+class SynfigExport(OutputExtension):
+    def preprocess(self):
+        """Transform document in preparation for exporting it into the Synfig format"""
+
+        # Convert objects to path
+        super().preprocess()
+
+        # Remove inheritance of attributes
+        propagate_attribs(self.document.getroot())
+
+        # Fuse multiple subpaths in fills
+        for node in self.document.getroot().xpath("//svg:path"):
+            if node.get("d", "").lower().count("m") > 1:
+                # There are multiple subpaths
+                fill = split_fill_and_stroke(node)[0]
+                if fill is not None:
+                    fill.path = fuse_subpaths(fill.path)
 
     def effect(self):
         # Prepare the document for exporting
-        SynfigPrep.effect(self)
-
+        self.preprocess()
         svg = self.document.getroot()
         width = get_dimension(svg.get("width", 1024))
         height = get_dimension(svg.get("height", 768))
 
-        title = svg.xpath("svg:title", namespaces=NSS)
-        if len(title) == 1:
-            name = title[0].text
+        title = svg.getElement("svg:title")
+        if title is not None:
+            name = title.text
         else:
-            name = svg.get(addNS("docname", "sodipodi"), "Synfig Animation 1")
+            name = svg.get("sodipodi:docname", "Synfig Animation 1")
 
-        d = SynfigDocument(width, height, name)
+        doc = SynfigDocument(width, height, name)
 
         layers = []
         for node in svg.iterchildren():
-            layers += self.convert_node(node, d)
+            layers += self.convert_node(node, doc)
 
-        root_canvas = d.get_root_canvas()
+        root_canvas = doc.get_root_canvas()
         for layer in layers:
             root_canvas.append(layer)
 
-        d.get_root_tree().write(sys.stdout)
+        self.synfig_document = doc.get_root_tree()
+
+    def save(self, stream):
+        etree.indent(self.synfig_document)
+        self.synfig_document.write(stream, pretty_print=True)
 
     def convert_node(self, node, d):
         """Convert an SVG node to a list of Synfig layers"""
         # Parse tags that don't draw any layers
-        if node.tag == addNS("namedview", "sodipodi"):
-            return []
-        elif node.tag == addNS("defs", "svg"):
+        if isinstance(node, inkex.elements._meta.Defs):
             self.parse_defs(node, d)
             return []
-        elif node.tag == addNS("metadata", "svg"):
+        if isinstance(node, SvgDocumentElement):
+            self.parse_defs(node, d)
             return []
-        elif node.tag not in [
-            addNS("g", "svg"),
-            addNS("a", "svg"),
-            addNS("switch", "svg"),
-            addNS("path", "svg")]:
+        elif not isinstance(
+            node, (Group, Anchor, Switch, PathElement, Metadata, NamedView)
+        ):
             # An unsupported element
             return []
 
         layers = []
-        if node.tag == addNS("g", "svg"):
+        if isinstance(node, Group):
             for subnode in node:
                 layers += self.convert_node(subnode, d)
-            if node.get(addNS("groupmode", "inkscape")) == "layer":
-                name = node.get(addNS("label", "inkscape"), "Inline Canvas")
+            if isinstance(node, Layer):
+                name = node.label or "Inline Canvas"
                 layers = d.op_encapsulate(layers, name=name)
 
-        elif (node.tag == addNS("a", "svg")
-              or node.tag == addNS("switch", "svg")):
+        elif isinstance(node, (Anchor, Switch)):
             # Treat anchor and switch as a group
             for subnode in node:
                 layers += self.convert_node(subnode, d)
-        elif node.tag == addNS("path", "svg"):
+        elif isinstance(node, PathElement):
             layers = self.convert_path(node, d)
 
-        style = extract_style(node)
+        style = node.style
         if "filter" in style.keys() and style["filter"].startswith("url"):
             filter_id = style["filter"][5:].split(")")[0]
             layers = d.op_filter(layers, filter_id)
@@ -1121,57 +1230,85 @@ class SynfigExport(SynfigPrep):
 
     def parse_defs(self, node, d):
         for child in node.iterchildren():
-            if child.tag == addNS("linearGradient", "svg"):
+            if isinstance(child, Gradient):
                 self.parse_gradient(child, d)
-            elif child.tag == addNS("radialGradient", "svg"):
-                self.parse_gradient(child, d)
-            elif child.tag == addNS("filter", "svg"):
+            elif child.TAG == "filter":
                 self.parse_filter(child, d)
 
     def parse_gradient(self, node, d):
-        if node.tag == addNS("linearGradient", "svg"):
+        if node.TAG == "linearGradient":
             gradient_id = node.get("id", str(id(node)))
             x1 = float(node.get("x1", "0.0"))
             x2 = float(node.get("x2", "0.0"))
             y1 = float(node.get("y1", "0.0"))
             y2 = float(node.get("y2", "0.0"))
 
-            mtx = simpletransform.parseTransform(node.get("gradientTransform"))
+            mtx = node.gradientTransform.matrix
 
-            link = node.get(addNS("href", "xlink"), "#")[1:]
+            link = node.get("xlink:href", "#")[1:]
             spread_method = node.get("spreadMethod", "pad")
             if link == "":
                 stops = self.parse_stops(node, d)
-                d.add_linear_gradient(gradient_id, [x1, y1], [x2, y2], mtx, stops=stops, spread_method=spread_method)
+                d.add_linear_gradient(
+                    gradient_id,
+                    [x1, y1],
+                    [x2, y2],
+                    mtx,
+                    stops=stops,
+                    spread_method=spread_method,
+                )
             else:
-                d.add_linear_gradient(gradient_id, [x1, y1], [x2, y2], mtx, link=link, spread_method=spread_method)
-        elif node.tag == addNS("radialGradient", "svg"):
+                d.add_linear_gradient(
+                    gradient_id,
+                    [x1, y1],
+                    [x2, y2],
+                    mtx,
+                    link=link,
+                    spread_method=spread_method,
+                )
+        elif node.TAG == "radialGradient":
             gradient_id = node.get("id", str(id(node)))
             cx = float(node.get("cx", "0.0"))
             cy = float(node.get("cy", "0.0"))
-            r  = float(node.get("r", "0.0"))
+            r = float(node.get("r", "0.0"))
             fx = float(node.get("fx", "0.0"))
             fy = float(node.get("fy", "0.0"))
 
-            mtx = simpletransform.parseTransform(node.get("gradientTransform"))
+            mtx = node.gradientTransform.matrix
 
-            link = node.get(addNS("href", "xlink"), "#")[1:]
+            link = node.get("xlink:href", "#")[1:]
             spread_method = node.get("spreadMethod", "pad")
             if link == "":
                 stops = self.parse_stops(node, d)
-                d.add_radial_gradient(gradient_id, [cx, cy], r, [fx, fy], mtx, stops=stops, spread_method=spread_method)
+                d.add_radial_gradient(
+                    gradient_id,
+                    [cx, cy],
+                    r,
+                    [fx, fy],
+                    mtx,
+                    stops=stops,
+                    spread_method=spread_method,
+                )
             else:
-                d.add_radial_gradient(gradient_id, [cx, cy], r, [fx, fy], mtx, link=link, spread_method=spread_method)
+                d.add_radial_gradient(
+                    gradient_id,
+                    [cx, cy],
+                    r,
+                    [fx, fy],
+                    mtx,
+                    link=link,
+                    spread_method=spread_method,
+                )
 
     def parse_stops(self, node, d):
         stops = {}
         for stop in node.iterchildren():
-            if stop.tag == addNS("stop", "svg"):
+            if stop.TAG == "stop":
                 offset = float(stop.get("offset"))
-                style = extract_style(stop)
+                style = stop.style
                 stops[offset] = extract_color(style, "stop-color", "stop-opacity")
             else:
-                raise MalformedSVGError, "Child of gradient is not a stop"
+                raise MalformedSVGError("Child of gradient is not a stop")
 
         return stops
 
@@ -1181,8 +1318,7 @@ class SynfigExport(SynfigPrep):
         # A filter is just like an operator (the op_* functions),
         # except that it's created here
         def the_filter(d, layers, is_end=False):
-            refs = { None              : layers, #default
-                     "SourceGraphic"   : layers }
+            refs = {None: layers, "SourceGraphic": layers}  # default
             encapsulate_result = not is_end
 
             for child in node.iterchildren():
@@ -1193,7 +1329,7 @@ class SynfigExport(SynfigPrep):
                     raise UnsupportedException
                 l_in = refs[child.get("in")]
                 l_out = []
-                if child.tag == addNS("feGaussianBlur", "svg"):
+                if child.TAG == "feGaussianBlur":
                     std_dev = child.get("stdDeviation", "0")
                     std_dev = std_dev.replace(",", " ").split()
                     x = float(std_dev[0])
@@ -1208,7 +1344,7 @@ class SynfigExport(SynfigPrep):
                         x = d.distance_svg2sif(x)
                         y = d.distance_svg2sif(y)
                         l_out = d.op_blur(l_in, x, y, is_end=True)
-                elif child.tag == addNS("feBlend", "svg"):
+                elif child.TAG == "feBlend":
                     # Note: Blend methods are not an exact match
                     # because SVG uses alpha channel in places where
                     # Synfig does not
@@ -1224,11 +1360,13 @@ class SynfigExport(SynfigPrep):
                     elif mode == "lighten":
                         blend_method = "brighten"
                     else:
-                        raise MalformedSVGError, "Invalid blend method"
+                        raise MalformedSVGError("Invalid blend method")
 
                     if child.get("in2") == "BackgroundImage":
                         encapsulate_result = False
-                        l_out = d.op_set_blend(l_in, blend_method) + d.op_set_blend(l_in, "behind")
+                        l_out = d.op_set_blend(l_in, blend_method) + d.op_set_blend(
+                            l_in, "behind"
+                        )
                     elif child.get("in2") not in refs:
                         raise UnsupportedException
                     else:
@@ -1259,15 +1397,15 @@ class SynfigExport(SynfigPrep):
         layers = []
 
         node_id = node.get("id", str(id(node)))
-        style = extract_style(node)
-        mtx = simpletransform.parseTransform(node.get("transform"))
+        style = node.style
 
-        blines = path_to_bline_list(node.get("d"), node.get(addNS("nodetypes", "sodipodi")), mtx)
+        mtx = node.transform.matrix
+        blines = path_to_bline_list(node.get("d"), node.get("sodipodi:nodetypes"), mtx)
         for bline in blines:
             d.bline_coor_svg2sif(bline)
             bline_guid = d.new_guid()
 
-            if style.setdefault("fill", "#000000")  != "none":
+            if style.setdefault("fill", "#000000") != "none":
                 if style["fill"].startswith("url"):
                     # Set the color to black, so we can later overlay
                     # the shape with a gradient or pattern
@@ -1275,22 +1413,33 @@ class SynfigExport(SynfigPrep):
                 else:
                     color = extract_color(style, "fill", "fill-opacity")
 
-                layer = d.create_layer("region", node_id, {
+                layer = d.create_layer(
+                    "region",
+                    node_id,
+                    {
                         "bline": bline,
                         "color": color,
-                        "winding_style": 1 if style.setdefault("fill-rule", "nonzero") == "evenodd" else 0,
-                        }, guids={
-                        "bline":bline_guid
-                        }   )
+                        "winding_style": (
+                            1
+                            if style.setdefault("fill-rule", "nonzero") == "evenodd"
+                            else 0
+                        ),
+                    },
+                    guids={"bline": bline_guid},
+                )
 
                 if style["fill"].startswith("url"):
-                    color_layer = self.convert_url(style["fill"][5:].split(")")[0], mtx, d)[0]
+                    color_layer = self.convert_url(
+                        style["fill"][5:].split(")")[0], mtx, d
+                    )[0]
                     layer = d.op_color([layer], overlay=color_layer)[0]
-                    layer = d.op_fade([layer], extract_opacity(style, "fill-opacity"))[0]
+                    layer = d.op_fade([layer], extract_opacity(style, "fill-opacity"))[
+                        0
+                    ]
 
                 layers.append(layer)
 
-            if style.setdefault("stroke", "none")  != "none":
+            if style.setdefault("stroke", "none") != "none":
                 if style["stroke"].startswith("url"):
                     # Set the color to black, so we can later overlay
                     # the shape with a gradient or pattern
@@ -1298,21 +1447,40 @@ class SynfigExport(SynfigPrep):
                 else:
                     color = extract_color(style, "stroke", "stroke-opacity")
 
-                layer = d.create_layer("outline", node_id, {
+                layer = d.create_layer(
+                    "outline",
+                    node_id,
+                    {
                         "bline": bline,
                         "color": color,
                         "width": extract_width(style, "stroke-width", mtx),
-                        "sharp_cusps": True if style.setdefault("stroke-linejoin", "miter") == "miter" else False,
-                        "round_tip[0]": False if style.setdefault("stroke-linecap", "butt") == "butt" else True,
-                        "round_tip[1]": False if style.setdefault("stroke-linecap", "butt") == "butt" else True
-                        }, guids={
-                        "bline":bline_guid
-                        }   )
+                        "sharp_cusps": (
+                            True
+                            if style.setdefault("stroke-linejoin", "miter") == "miter"
+                            else False
+                        ),
+                        "round_tip[0]": (
+                            False
+                            if style.setdefault("stroke-linecap", "butt") == "butt"
+                            else True
+                        ),
+                        "round_tip[1]": (
+                            False
+                            if style.setdefault("stroke-linecap", "butt") == "butt"
+                            else True
+                        ),
+                    },
+                    guids={"bline": bline_guid},
+                )
 
                 if style["stroke"].startswith("url"):
-                    color_layer = self.convert_url(style["stroke"][5:].split(")")[0], mtx, d)[0]
+                    color_layer = self.convert_url(
+                        style["stroke"][5:].split(")")[0], mtx, d
+                    )[0]
                     layer = d.op_color([layer], overlay=color_layer)[0]
-                    layer = d.op_fade([layer], extract_opacity(style, "stroke-opacity"))[0]
+                    layer = d.op_fade(
+                        [layer], extract_opacity(style, "stroke-opacity")
+                    )[0]
 
                 layers.append(layer)
 
@@ -1326,23 +1494,24 @@ class SynfigExport(SynfigPrep):
             return [None]
 
         if gradient["type"] == "linear":
-            layer = d.create_layer("linear_gradient", url_id,
-                                 d.gradient_to_params(gradient),
-                                 guids={"gradient" : gradient["stops_guid"]}  )
+            layer = d.create_layer(
+                "linear_gradient",
+                url_id,
+                d.gradient_to_params(gradient),
+                guids={"gradient": gradient["stops_guid"]},
+            )
 
         if gradient["type"] == "radial":
-            layer = d.create_layer("radial_gradient", url_id,
-                                 d.gradient_to_params(gradient),
-                                 guids={"gradient" : gradient["stops_guid"]}  )
+            layer = d.create_layer(
+                "radial_gradient",
+                url_id,
+                d.gradient_to_params(gradient),
+                guids={"gradient": gradient["stops_guid"]},
+            )
 
-        return d.op_transform([layer], simpletransform.composeTransform(mtx, gradient["mtx"]))
+        trm = Transform(mtx) @ Transform(gradient["mtx"])
+        return d.op_transform([layer], trm.matrix)
 
 
-if __name__ == '__main__':
-    try:
-        e = SynfigExport()
-        e.affect(output=False)
-    except MalformedSVGError, e:
-        errormsg(e)
-
-# vim: expandtab shiftwidth=4 tabstop=8 softtabstop=4 fileencoding=utf-8 textwidth=99
+if __name__ == "__main__":
+    SynfigExport().run()
